@@ -1,0 +1,65 @@
+trigger:
+- main
+
+stages:
+- stage: CI
+  displayName: "Build & Push Image"
+
+  jobs:
+  - job: Build
+    pool:
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    - checkout: self
+
+    - task: Docker@2
+      inputs:
+        command: buildAndPush
+        repository: myacr12345.azurecr.io/webapp
+        dockerfile: app/Dockerfile
+        containerRegistry: 'ACR-Service-Connection'
+        tags: latest
+- stage: Infra
+  displayName: "Deploy Infra"
+  dependsOn: CI
+  
+  jobs:
+  - job: Terraform
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+    - checkout: self
+
+    - task: TerraformInstaller@1
+      inputs:
+        terraformVersion: '1.5.7'
+
+    - task: TerraformCLI@1
+      inputs:
+        command: 'init'
+        workingDirectory: infra
+
+    - task: TerraformCLI@1
+      inputs:
+        command: 'apply'
+        workingDirectory: infra
+        commandOptions: '-auto-approve'
+
+
+- stage: DeployToAKS
+  displayName: "Deploy to AKS"
+  dependsOn: Infra
+
+  jobs:
+  - job: Deploy
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: 'AKS-Service-Connection'
+        scriptType: 'bash'
+        inlineScript: |
+          az aks get-credentials -g rg-devops-aks -n akscluster
+          kubectl apply -f k8s/
